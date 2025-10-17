@@ -120,22 +120,59 @@ def text_to_extruded_mesh(
             f"無法將文字 '{text}' 轉換為多邊形。請檢查字體或文字內容。"
         )
 
-    # 轉換為 Shapely 多邊形並修復自相交
-    shapely_polys = []
+    # 建立 shapely polygon 清單（每個 contour 一個 polygon）
+    raw_polys = []
     for arr in polys:
         if len(arr) >= 3:
-            poly = Polygon(arr)
+            p = Polygon(arr)
+            if not p.is_valid:
+                p = p.buffer(0)
+            if not p.is_empty:
+                raw_polys.append(p)
+
+    if not raw_polys:
+        raise RuntimeError("No polygonal geometry from TextPath.")
+
+    # 建立父子包含關係：找出每個 contour 的最小包含者（若有）
+    parents = [None] * len(raw_polys)
+    areas = [abs(p.area) for p in raw_polys]
+    for j, pj in enumerate(raw_polys):
+        min_parent = None
+        min_area = None
+        for i, pi in enumerate(raw_polys):
+            if i == j:
+                continue
+            # 使用代表點判斷包含（較穩健）
+            if pi.contains(pj):
+                if min_parent is None or areas[i] < min_area:
+                    min_parent = i
+                    min_area = areas[i]
+        parents[j] = min_parent
+
+    # 根節點（沒有 parent 的為外圈），將其直接子當作 holes
+    shapely_polys = []
+    roots = [i for i, p in enumerate(parents) if p is None]
+    if not roots:
+        # 容錯：若所有輪廓都被包含（不太可能），回退到 union
+        merged = unary_union(raw_polys)
+    else:
+        for root in roots:
+            exterior_coords = list(raw_polys[root].exterior.coords)
+            holes = []
+            for idx, parent_idx in enumerate(parents):
+                if parent_idx == root:
+                    holes.append(list(raw_polys[idx].exterior.coords))
+            poly = Polygon(exterior_coords, holes)
             if not poly.is_valid:
                 poly = poly.buffer(0)
             if not poly.is_empty:
                 shapely_polys.append(poly)
+        merged = unary_union(shapely_polys)
 
-    merged = unary_union(shapely_polys)
-
-    # 擠出多邊形
     meshes = []
-    def _extrude_one(p: Polygon) -> trimesh.Trimesh:
-        return trimesh.creation.extrude_polygon(p, height=depth_mm)
+    def _extrude_one(p: Polygon):
+        m = trimesh.creation.extrude_polygon(p, height=depth_mm)
+        return m
 
     if isinstance(merged, Polygon):
         meshes.append(_extrude_one(merged))
@@ -149,17 +186,15 @@ def text_to_extruded_mesh(
                 if isinstance(g, Polygon) and not g.is_empty:
                     meshes.append(_extrude_one(g))
         except AttributeError:
-            raise RuntimeError(f"不支援的幾何類型: {type(merged)}")
+            raise RuntimeError(f"Unsupported geometry type: {type(merged)}")
 
     if not meshes:
-        raise RuntimeError("無多邊形幾何可供擠出。")
+        raise RuntimeError("No polygonal geometry to extrude.")
 
     text_mesh = trimesh.util.concatenate(meshes)
     ox, oy = origin_xy
     text_mesh.apply_translation([ox, oy, z0])
-
     return text_mesh
-
 
 def make_arc_plate_stl(
     R: float,
