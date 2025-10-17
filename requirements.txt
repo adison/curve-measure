@@ -3,4 +3,4 @@ numpy
 trimesh[all]
 freetype-py
 shapely
-meshpy
+numpy-stl
