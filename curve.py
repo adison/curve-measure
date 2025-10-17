@@ -47,6 +47,30 @@ def mm2in(mm: float) -> float:
     """毫米轉英吋"""
     return mm / 25.4
 
+def _arc_points(cx, cy, r, ang1, ang2, n=64, ccw=True):
+    if ccw:
+        if ang2 < ang1: ang2 += 2*math.pi
+        thetas = np.linspace(ang1, ang2, n)
+    else:
+        if ang1 < ang2: ang1 += 2*math.pi
+        thetas = np.linspace(ang1, ang2, n)
+    xs = cx + r*np.cos(thetas)
+    ys = cy + r*np.sin(thetas)
+    return np.column_stack([xs, ys])
+
+def _circle_centers_through_PQ_with_radius(P, Q, r):
+    """兩點 P,Q 與半徑 r → 可能的兩個圓心（在弦的±法線方向）。"""
+    P = np.array(P, float); Q = np.array(Q, float)
+    mid = (P + Q)/2.0
+    v = Q - P
+    L = np.linalg.norm(v)
+    if L == 0 or L > 2*r + 1e-9:
+        return None, None
+    n = np.array([-v[1], v[0]])/L  # 單位法線
+    h = math.sqrt(max(r*r - (L*0.5)**2, 0.0))
+    C1 = mid + n*h
+    C2 = mid - n*h
+    return C1, C2
 
 def calculate_arc_geometry(
     R: float,
@@ -201,12 +225,19 @@ def make_arc_plate_stl(
     width: float = BlockConfig.WIDTH_MM,
     height: float = BlockConfig.HEIGHT_MM,
     thickness: float = BlockConfig.THICKNESS_MM,
-    res: int = BlockConfig.RES,
+    res_main: int = BlockConfig.RES,
+    # hole
     hole_r: float = HoleConfig.RADIUS_MM,
     hole_margin: float = HoleConfig.MARGIN_MM,
+    # text
     text: Optional[str] = None,
     text_engrave: bool = True,
-    filename: Optional[str] = None,
+    # scallop settings
+    scallop: bool = True,
+    scallop_parts: int = 0,
+    scallop_indices = (2,4,6),  # 1-based indices of segments to replace
+    scallop_r: float = 18.0,
+    filename: str | None = None,
 ) -> trimesh.Trimesh:
     """
     產生「上弧下平」的板件並輸出 STL
@@ -226,16 +257,88 @@ def make_arc_plate_stl(
     Returns:
         生成的 3D 網格
     """
-    # 計算弧線幾何
+    if R <= width/2.0:
+        raise ValueError(f"R must be > width/2. Given R={R}, width/2={width/2.0}")
+
+    # 計算弧線幾何, 原大圓（通過 (0,height) 與 (width,height)，圓心在上方） ---
     try:
-        cx, cy, xs, ys = calculate_arc_geometry(R, width, height, res)
+        cx, cy, xs, ys = calculate_arc_geometry(R, width, height, res_main)
     except ValueError as e:
         raise ValueError(f"無法生成 R={R} 的板件: {e}")
 
-    # 建立主體多邊形
-    arc_pts = np.column_stack([xs, ys])
-    poly_pts = np.vstack([arc_pts, [width, 0.0], [0.0, 0.0], arc_pts[0]])
-    outer = Polygon(poly_pts)
+    if scallop_parts is None or scallop_parts == 0:
+        # 建立主體多邊形
+        top_pts = np.column_stack([xs, ys])
+        poly_pts = np.vstack([top_pts, [width, 0.0], [0.0, 0.0], top_pts[0]])
+        # outer = Polygon(poly_pts)
+    else:
+        raise NotImplementedError("Scallop parts are not supported yet.")
+        # 將寬度分成 scallop_parts 段（等 x 分割）
+        xs_cut = np.linspace(0.0, width, scallop_parts+1)
+
+        # 取上緣原弧的 y 值函式（由大圓方程）
+        def y_big(x):
+            return cy - np.sqrt(R*R - (x - cx)**2)
+
+        # 逐段組合上緣折線/弧線
+        top_pts = []  # 由左→右
+        for i in range(scallop_parts):
+            x0, x1 = xs_cut[i], xs_cut[i+1]
+            P = np.array([x0, y_big(x0)], float)
+            Q = np.array([x1, y_big(x1)], float)
+
+            is_scallop = scallop and ((i+1) in scallop_indices)
+            if is_scallop:
+                # 以半徑 scallop_r 建立通過 P,Q 的小圓，選在弦的「下方」的圓心（做下挖）
+                C1, C2 = _circle_centers_through_PQ_with_radius(P, Q, scallop_r)
+                if C1 is None:
+                    # 此段 chord 過長，無法用指定半徑接起來
+                    raise ValueError(f"Segment {i+1}: chord too long for r={scallop_r}. Reduce width/parts or increase r.")
+                # 選 y 較「小」的圓心（下方）
+                C = C1 if C1[1] < C2[1] else C2
+
+                # 角度（由左到右取「小圓」的上側小弧）
+                aP = math.atan2(P[1]-C[1], P[0]-C[0])
+                aQ = math.atan2(Q[1]-C[1], Q[0]-C[0])
+                # 選擇經過上側的短弧：比較中點高度
+                arcA = _arc_points(C[0], C[1], scallop_r, aP, aQ, n=max(8, res_main//scallop_parts), ccw=True)
+                arcB = _arc_points(C[0], C[1], scallop_r, aP, aQ, n=max(8, res_main//scallop_parts), ccw=False)
+                # 選擇較「低」（y 值較小）的弧當作下挖（cut-in）
+                meanA = arcA[:,1].mean()
+                meanB = arcB[:,1].mean()
+                arc_pts = arcA if meanA < meanB else arcB
+
+                if len(top_pts)==0:
+                    top_pts.append(P.tolist())
+                else:
+                    # 與前段銜接，避免重複點
+                    if np.linalg.norm(np.array(top_pts[-1]) - P) > 1e-6:
+                        top_pts.append(P.tolist())
+                # 接上小圓弧（含終點 Q）
+                top_pts.extend(arc_pts[1:].tolist())
+
+            else:
+                # 用原大弧片段
+                # 用角度方式採樣：找 P,Q 在大圓的角度
+                thP = math.atan2(P[1]-cy, P[0]-cx)
+                thQ = math.atan2(Q[1]-cy, Q[0]-cx)
+                # 由左到右通常是從接近 pi 到接近 0，走順時針（ccw=False）
+                seg_pts = _arc_points(cx, cy, R, thP, thQ, n=max(8, res_main//scallop_parts), ccw=False)
+                if len(top_pts)==0:
+                    top_pts.append(P.tolist())
+                else:
+                    if np.linalg.norm(np.array(top_pts[-1]) - P) > 1e-6:
+                        top_pts.append(P.tolist())
+                top_pts.extend(seg_pts[1:].tolist())
+
+    # 組外輪廓：上緣 → 右下 → 左下 → 回起點
+    outline = []
+    outline.extend(top_pts)
+    outline.append([width, 0.0])
+    outline.append([0.0, 0.0])
+    outer = Polygon(outline)
+    if not outer.is_valid:
+        outer = outer.buffer(0)
 
     # 建立圓孔
     hole_center = (hole_margin + hole_r, hole_margin + hole_r)
@@ -329,7 +432,7 @@ def add_cell(
         width=cell_w_mm,
         height=cell_h_mm,
         thickness=4,
-        res=200,
+        res_main=200,
         filename=f"arc_R{R}.stl"
     )
 
