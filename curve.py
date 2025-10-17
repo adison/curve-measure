@@ -10,6 +10,18 @@ from matplotlib.font_manager import FontProperties
 from shapely.ops import unary_union
 import trimesh
 
+DEFAULT_BLOCK_RES = 200
+DEFAULT_BLOCK_HEIGHT_MM = 40.0
+DEFAULT_BLOCK_WIDTH_MM = 100.0
+DEFAULT_BLOCK_THICKNESS_MM = 2.0
+
+DEFAULT_TEXT_FONT_NAME = "DejaVu Sans"
+DEFAULT_TEXT_FONT_SIZE_MM = 8.0
+DEFAULT_TEXT_DEPTH_MM = 0.5
+
+DEFAULT_HOLE_RADIUS_MM = 3.0
+DEFAULT_HOLE_MARGIN_MM = 5.0
+
 def text_to_extruded_mesh(
     text: str,
     size_mm: float = 8.0,
@@ -18,6 +30,7 @@ def text_to_extruded_mesh(
     z0: float = 0.0,
     font_name: str = "DejaVu Sans",
 ) -> trimesh.Trimesh:
+    '''將文字轉換為擠出 3D 網格。'''
     fp = FontProperties(family=font_name)
     tp = TextPath((0, 0), text, size=size_mm, prop=fp)
     polys = tp.to_polygons()
@@ -96,12 +109,12 @@ def calculate_arc_geometry(R: float, width: float, height: float, res: int = 200
 
 def make_arc_plate_stl(
     R: float,
-    width: float = 100.0,
-    height: float = 40.0,
-    thickness: float = 2.0,
-    res: int = 200,
-    hole_r: float = 3.0,
-    hole_margin: float = 5.0,
+    width: float = DEFAULT_BLOCK_HEIGHT_MM,
+    height: float = DEFAULT_BLOCK_WIDTH_MM,
+    thickness: float = DEFAULT_BLOCK_THICKNESS_MM,
+    res: int = DEFAULT_BLOCK_RES,
+    hole_r: float = DEFAULT_HOLE_RADIUS_MM,
+    hole_margin: float = DEFAULT_HOLE_MARGIN_MM,
     chamfer_r: float = 0.0,            # 圓角半徑（只作用在上緣弧的兩端）
     chamfer_window_factor: float = 6.0, # 視窗尺寸 = factor * chamfer_r
     filename: str | None = None,
@@ -131,30 +144,32 @@ def make_arc_plate_stl(
     mesh.fix_normals()
 
     text = "R = {:.1f} mm".format(R)
-    text_depth = 0.5
-    text_font = "Arial"
-    text_size = 8.0  # mm
-    text_engrave = True  # 刻入文字
-    text_xy = (width / 2.0 - 15.0, height / 2.0 - 4.0)  # 文字位置
+    if len(text) > 0:
+        text_depth = 0.5
+        text_font = "Arial"
+        text_size = 8.0  # mm
+        text_engrave = True  # 刻入文字
+        text_xy = (width / 2.0 - 15.0, height / 2.0 - 4.0)  # 文字位置
 
-    if text_engrave:
-        z0 = thickness - text_depth  # 刻入：文字上表面 flush 板面
-    else:
-        z0 = thickness               # 浮雕：貼在上表面再往上擠出
+        if text_engrave:
+            z0 = thickness - text_depth  # 刻入：文字上表面 flush 板面
+        else:
+            z0 = thickness               # 浮雕：貼在上表面再往上擠出
+        text_mesh = text_to_extruded_mesh(
+            text=text,
+            size_mm=text_size,
+            depth_mm=text_depth,
+            origin_xy=text_xy,
+            z0=z0,
+            font_name=text_font,
+        )
 
-    text_mesh = text_to_extruded_mesh(
-        text=text,
-        size_mm=text_size,
-        depth_mm=text_depth,
-        origin_xy=text_xy,
-        z0=z0,
-        font_name=text_font,
-    )
-
-    if text_engrave:
-        mesh = mesh.difference(text_mesh)
-    else:
-        mesh = trimesh.util.concatenate([mesh, text_mesh])
+        if text_engrave:
+            '''刻入文字：從主體網格扣除文字網格。'''
+            mesh = mesh.difference(text_mesh)
+        else:
+            '''浮雕文字：將文字網格合併到主體網格。'''
+            mesh = trimesh.util.concatenate([mesh, text_mesh])
 
 
     if filename is None:
