@@ -1,0 +1,6 @@
+matplotlib
+numpy
+trimesh[all]
+freetype-py
+shapely
+meshpy
