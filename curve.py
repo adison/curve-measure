@@ -3,11 +3,10 @@ import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle, Arc
 import numpy as np
 import argparse
-from shapely.geometry import Polygon, Point, box
+from shapely.geometry import Polygon, Point, MultiPolygon
 from stl import mesh
 from matplotlib.textpath import TextPath
 from matplotlib.font_manager import FontProperties
-from shapely.geometry import Polygon, MultiPolygon
 from shapely.ops import unary_union
 import trimesh
 
