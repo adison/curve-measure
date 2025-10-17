@@ -1,2 +1,3 @@
 *.stl
 *.pdf
+.DS_Store
