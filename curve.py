@@ -77,7 +77,8 @@ def calculate_arc_geometry(
     end_point: tuple[float, float],
     R: float,
     res: int = 200,
-    arc_side: str = "lower"  # "lower" or "upper" - 選擇弦的下方或上方弧
+    arc_side: str = "lower",  # "lower" or "upper" - 選擇弦的下方或上方弧
+    ccw: bool = True  # 弧線方向：True=逆時針，False=順時針
 ) -> tuple[float, float, np.ndarray, np.ndarray]:
     """
     計算通過兩點的圓弧幾何
@@ -88,6 +89,7 @@ def calculate_arc_geometry(
         R: 弧半徑 (mm)
         res: 取樣點數
         arc_side: "lower" 或 "upper" - 選擇弦下方或上方的弧
+        ccw: 弧線方向 (True=逆時針, False=順時針)
 
     Returns:
         (cx, cy, xs, ys): 圓心座標和弧線座標陣列
@@ -114,7 +116,6 @@ def calculate_arc_geometry(
         raise ValueError(f"無法以半徑 {R} 通過給定的兩點")
 
     # 根據 arc_side 選擇圓心
-    # 假設 start_point 在左，end_point 在右
     # "lower" = 選 y 較小的圓心（弦下方的弧）
     # "upper" = 選 y 較大的圓心（弦上方的弧）
     if arc_side == "lower":
@@ -126,11 +127,7 @@ def calculate_arc_geometry(
     angle_start = math.atan2(P[1] - cy, P[0] - cx)
     angle_end = math.atan2(Q[1] - cy, Q[0] - cx)
 
-    # 生成弧線點
-    # 判斷方向：如果是 lower arc，通常是順時針（ccw=False）
-    # 如果是 upper arc，通常是逆時針（ccw=True）
-    ccw = (arc_side == "upper")
-
+    # 生成弧線點，使用傳入的 ccw 參數
     arc_pts = _arc_points(cx, cy, R, angle_start, angle_end, n=res, ccw=ccw)
     xs = arc_pts[:, 0]
     ys = arc_pts[:, 1]
@@ -263,9 +260,9 @@ def make_arc_plate_stl(
     text_engrave: bool = True,
     # scallop settings
     scallop: bool = True,
-    scallop_parts: int = 7,
+    scallop_parts: int = 0,
     scallop_indices: tuple[int, ...] = (2, 4, 6),  # 1-based indices of segments to replace
-    scallop_r: tuple[float, ...] = (15.0, 15.0, 15.0),  # 對應每個 scallop_indices 的半徑
+    scallop_r: tuple[float, ...] = (22.0, 22.0, 15.0),  # 對應每個 scallop_indices 的半徑
     filename: str | None = None,
 ) -> trimesh.Trimesh:
     """
@@ -293,7 +290,8 @@ def make_arc_plate_stl(
             end_point=(width, height),
             R=R,
             res=res_main,
-            arc_side="upper"  # 上方弧（凸向上）
+            arc_side="upper",  # 上方弧（凸向上）
+            ccw=True  # 順時針
         )
     except ValueError as e:
         raise ValueError(f"無法生成 R={R} 的板件: {e}")
@@ -333,7 +331,8 @@ def make_arc_plate_stl(
                         end_point=(Q[0], Q[1]),
                         R=current_scallop_r,
                         res=max(32, (end_idx - start_idx)),
-                        arc_side="upper"  # 下方弧（內凹效果）
+                        arc_side="lower",  # 下方弧
+                        ccw=True  # 逆時針（外凸效果）
                     )
                     seg_pts = np.column_stack([seg_xs, seg_ys])
                 except ValueError as e:
@@ -451,7 +450,8 @@ def add_cell(
                 end_point=(cell_w_mm, cell_h_mm),
                 R=R,
                 res=100,
-                arc_side="lower"
+                arc_side="lower",
+                ccw=False  # 順時針
             )
             xs_offset = xs + x0
             ys_offset = ys + y0
