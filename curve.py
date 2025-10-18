@@ -32,7 +32,7 @@ class BlockConfig:
 class TextConfig:
     """文字預設配置"""
     FONT_NAME: str = "DejaVu Sans"
-    FONT_SIZE_MM: float = 8.0
+    FONT_SIZE_MM: float = 10.0
     DEPTH_MM: float = 0.5
 
 @dataclass(frozen=True)
@@ -461,8 +461,8 @@ def add_cell(
                 end_point=(cell_w_mm, cell_h_mm),
                 R=R,
                 res=100,
-                arc_side="lower",
-                ccw=False  # 順時針
+                arc_side="upper",
+                ccw=True  # 順時針
             )
             xs_offset = xs + x0
             ys_offset = ys + y0
