@@ -263,93 +263,105 @@ def make_arc_plate_stl(
     text_engrave: bool = True,
     # scallop settings
     scallop: bool = True,
-    scallop_parts: int = 0,
-    scallop_indices = (2,4,6),  # 1-based indices of segments to replace
-    scallop_r: float = 18.0,
+    scallop_parts: int = 7,
+    scallop_indices: tuple[int, ...] = (2, 4, 6),  # 1-based indices of segments to replace
+    scallop_r: tuple[float, ...] = (15.0, 15.0, 15.0),  # 對應每個 scallop_indices 的半徑
     filename: str | None = None,
 ) -> trimesh.Trimesh:
     """
     產生「上弧下平」的板件並輸出 STL
+
+    Args:
+        R: 主弧線半徑
+        scallop_parts: 將弧線分成幾段（0 表示不分段）
+        scallop_indices: 要替換成小圓弧的段落編號（1-based）
+        scallop_r: 對應每個 scallop_indices 的小圓弧半徑（tuple 長度需與 scallop_indices 相同）
     """
     if R <= width/2.0:
         raise ValueError(f"R must be > width/2. Given R={R}, width/2={width/2.0}")
 
-    # 使用新的 calculate_arc_geometry：起點 (0, height)，終點 (width, height)
+    # 驗證 scallop_r 長度與 scallop_indices 相符
+    if scallop and len(scallop_r) != len(scallop_indices):
+        raise ValueError(
+            f"scallop_r 的長度 ({len(scallop_r)}) 必須與 scallop_indices 的長度 ({len(scallop_indices)}) 相同"
+        )
+
+    # Step 1: 使用 calculate_arc_geometry 生成完整弧線點
     try:
         cx, cy, xs, ys = calculate_arc_geometry(
             start_point=(0.0, height),
             end_point=(width, height),
             R=R,
             res=res_main,
-            arc_side="upper"  # 下方弧（凸向下）
+            arc_side="upper"  # 上方弧（凸向上）
         )
     except ValueError as e:
         raise ValueError(f"無法生成 R={R} 的板件: {e}")
 
-    if scallop_parts is None or scallop_parts == 0:
-        # 建立主體多邊形
-        top_pts = np.column_stack([xs, ys])
-        poly_pts = np.vstack([top_pts, [width, 0.0], [0.0, 0.0], top_pts[0]])
-        outer = Polygon(poly_pts)
+    arc_points = np.column_stack([xs, ys])
+
+    # Step 2 & 3: 處理 scallop 分段
+    if scallop_parts is None or scallop_parts == 0 or not scallop:
+        # 不分段，直接使用完整弧線
+        top_pts = arc_points.tolist()
     else:
-        # 將寬度分成 scallop_parts 段（等 x 分割）
-        xs_cut = np.linspace(0.0, width, scallop_parts+1)
+        # 將弧線點分成 scallop_parts 段
+        n_points = len(arc_points)
+        segment_indices = np.linspace(0, n_points - 1, scallop_parts + 1, dtype=int)
 
-        # 逐段組合上緣折線/弧線
-        top_pts = []  # 由左→右
+        # 建立 segment_num -> scallop_r 的對應表
+        scallop_r_map = dict(zip(scallop_indices, scallop_r))
+
+        top_pts = []
+
         for i in range(scallop_parts):
-            x0, x1 = xs_cut[i], xs_cut[i+1]
+            start_idx = segment_indices[i]
+            end_idx = segment_indices[i + 1]
 
-            # 計算該段在原弧上的起點和終點
-            P = np.array([x0, cy - np.sqrt(R*R - (x0 - cx)**2)], float)
-            Q = np.array([x1, cy - np.sqrt(R*R - (x1 - cx)**2)], float)
+            # 取該段的起點和終點
+            P = arc_points[start_idx]
+            Q = arc_points[end_idx]
 
-            is_scallop = scallop and ((i+1) in scallop_indices)
-            if is_scallop:
-                # 使用較小半徑的圓弧替代（內凹）
+            segment_num = i + 1  # 1-based
+
+            if segment_num in scallop_r_map:
+                # Step 3: 用小圓弧替換此段，使用對應的半徑
+                current_scallop_r = scallop_r_map[segment_num]
                 try:
                     _, _, seg_xs, seg_ys = calculate_arc_geometry(
                         start_point=(P[0], P[1]),
                         end_point=(Q[0], Q[1]),
-                        R=scallop_r,
-                        res=max(32, res_main//scallop_parts),
-                        arc_side="upper"  # 上方弧（內凹效果）
+                        R=current_scallop_r,
+                        res=max(32, (end_idx - start_idx)),
+                        arc_side="upper"  # 下方弧（內凹效果）
                     )
                     seg_pts = np.column_stack([seg_xs, seg_ys])
                 except ValueError as e:
                     raise ValueError(
-                        f"Segment {i+1}: 無法以 r={scallop_r} 建立 scallop. {e}"
+                        f"Segment {segment_num}: 無法以 r={current_scallop_r} 建立 scallop. {e}"
                     )
             else:
-                # 使用原大圓弧段
-                try:
-                    _, _, seg_xs, seg_ys = calculate_arc_geometry(
-                        start_point=(P[0], P[1]),
-                        end_point=(Q[0], Q[1]),
-                        R=R,
-                        res=max(32, res_main//scallop_parts),
-                        arc_side="lower"
-                    )
-                    seg_pts = np.column_stack([seg_xs, seg_ys])
-                except ValueError as e:
-                    raise ValueError(f"Segment {i+1}: {e}")
+                # 保留原始弧線段
+                seg_pts = arc_points[start_idx:end_idx + 1]
 
             # 添加點（避免重複起點）
             if len(top_pts) == 0:
                 top_pts.extend(seg_pts.tolist())
             else:
+                # 跳過起點避免重複
                 if np.linalg.norm(np.array(top_pts[-1]) - seg_pts[0]) > 1e-6:
                     top_pts.append(seg_pts[0].tolist())
                 top_pts.extend(seg_pts[1:].tolist())
 
-        # 組外輪廓：上緣 → 右下 → 左下
-        outline = []
-        outline.extend(top_pts)
-        outline.append([width, 0.0])
-        outline.append([0.0, 0.0])
-        outer = Polygon(outline)
-        if not outer.is_valid:
-            outer = outer.buffer(0)
+    # 組外輪廓：上緣 → 右下 → 左下
+    outline = []
+    outline.extend(top_pts)
+    outline.append([width, 0.0])
+    outline.append([0.0, 0.0])
+    outer = Polygon(outline)
+
+    if not outer.is_valid:
+        outer = outer.buffer(0)
 
     # 若 buffer(0) 回傳 MultiPolygon，取最大面積的 Polygon
     if isinstance(outer, MultiPolygon):
@@ -363,11 +375,17 @@ def make_arc_plate_stl(
     hole_center = (hole_margin + hole_r, hole_margin + hole_r)
     hole = Point(hole_center).buffer(hole_r, resolution=64)
 
-    # 合併並修復幾何
-    main_poly = Polygon(outer.exterior.coords, [hole.exterior.coords])
+    # 使用 difference 而非直接建立帶洞的 Polygon
+    main_poly = outer.difference(hole)
+
+    # difference 可能回傳 MultiPolygon
+    if isinstance(main_poly, MultiPolygon):
+        main_poly = max(main_poly.geoms, key=lambda p: p.area)
+
     if not main_poly.is_valid:
         main_poly = main_poly.buffer(0)
-    main_poly = main_poly.buffer(1).buffer(-1)
+        if isinstance(main_poly, MultiPolygon):
+            main_poly = max(main_poly.geoms, key=lambda p: p.area)
 
     # 擠出成 3D
     mesh = trimesh.creation.extrude_polygon(main_poly, thickness)
