@@ -260,9 +260,9 @@ def make_arc_plate_stl(
     text_engrave: bool = True,
     # scallop settings
     scallop: bool = True,
-    scallop_parts: int = 0,
+    scallop_parts: int = 7,
     scallop_indices: tuple[int, ...] = (2, 4, 6),  # 1-based indices of segments to replace
-    scallop_r: tuple[float, ...] = (22.0, 22.0, 15.0),  # 對應每個 scallop_indices 的半徑
+    scallop_r: tuple[float, ...] = (8.0, 8.0, 8.0),  # 對應每個 scallop_indices 的半徑
     filename: str | None = None,
 ) -> trimesh.Trimesh:
     """
