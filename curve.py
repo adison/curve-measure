@@ -103,6 +103,8 @@ def calculate_arc_geometry(
     # 計算弦長
     chord_length = np.linalg.norm(Q - P)
 
+    if R == 0:
+        R == chord_length / 2.0 + 0.1
     if R < chord_length / 2.0:
         raise ValueError(
             f"弧半徑必須 >= 弦長的一半。"
@@ -262,7 +264,7 @@ def make_arc_plate_stl(
     scallop: bool = True,
     scallop_parts: int = 7,
     scallop_indices: tuple[int, ...] = (2, 4, 6),  # 1-based indices of segments to replace
-    scallop_r: tuple[float, ...] = (8.0, 8.0, 8.0),  # 對應每個 scallop_indices 的半徑
+    scallop_r: tuple[float, ...] = (0.0, 0.0, 0.0),  # 對應每個 scallop_indices 的半徑 (0=自動計算)
     filename: str | None = None,
 ) -> trimesh.Trimesh:
     """
@@ -272,7 +274,8 @@ def make_arc_plate_stl(
         R: 主弧線半徑
         scallop_parts: 將弧線分成幾段（0 表示不分段）
         scallop_indices: 要替換成小圓弧的段落編號（1-based）
-        scallop_r: 對應每個 scallop_indices 的小圓弧半徑（tuple 長度需與 scallop_indices 相同）
+        scallop_r: 對應每個 scallop_indices 的小圓弧半徑
+                   (0 表示自動計算：圓心在起點/終點中點，半徑=弦長/2)
     """
     if R <= width/2.0:
         raise ValueError(f"R must be > width/2. Given R={R}, width/2={width/2.0}")
@@ -325,6 +328,14 @@ def make_arc_plate_stl(
             if segment_num in scallop_r_map:
                 # Step 3: 用小圓弧替換此段，使用對應的半徑
                 current_scallop_r = scallop_r_map[segment_num]
+
+                # 如果 scallop_r == 0，自動計算半徑（圓心在中點）
+                if current_scallop_r == 0:
+                    # 弦長的一半 = 最小可能半徑
+                    chord_length = np.linalg.norm(Q - P)
+                    current_scallop_r = chord_length / 2.0
+                    print(f"ℹ️  Segment {segment_num}: scallop_r=0，自動計算為 {current_scallop_r:.2f} mm")
+
                 try:
                     _, _, seg_xs, seg_ys = calculate_arc_geometry(
                         start_point=(P[0], P[1]),
