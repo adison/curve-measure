@@ -485,8 +485,8 @@ def add_cell(
         R,
         width=cell_w_mm,
         height=cell_h_mm,
-        thickness=4,
-        res_main=200,
+        thickness=BlockConfig.THICKNESS_MM,
+        res_main=BlockConfig.RES,
         filename=f"arc_R{R}.stl"
     )
 
