@@ -25,14 +25,14 @@ class BlockConfig:
     """板材預設配置"""
     RES: int = 200
     HEIGHT_MM: float = 40.0
-    WIDTH_MM: float = 100.0
+    WIDTH_MM: float = 50.0
     THICKNESS_MM: float = 2.0
 
 @dataclass(frozen=True)
 class TextConfig:
     """文字預設配置"""
     FONT_NAME: str = "DejaVu Sans"
-    FONT_SIZE_MM: float = 10.0
+    FONT_SIZE_MM: float = 5.0
     DEPTH_MM: float = 0.5
 
 @dataclass(frozen=True)
@@ -262,7 +262,7 @@ def make_arc_plate_stl(
     text_engrave: bool = True,
     # scallop settings
     scallop: bool = True,
-    scallop_parts: int = 7,
+    scallop_parts: int = 3,
     scallop_indices: tuple[int, ...] = (2, 4, 6),  # 1-based indices of segments to replace
     scallop_r: tuple[float, ...] = (0.0, 0.0, 0.0),  # 對應每個 scallop_indices 的半徑 (0=自動計算)
     filename: str | None = None,
@@ -497,7 +497,7 @@ def generate_pdf(
     page_h_mm: float = 297
 ) -> None:
     """根據 R_list 產生多頁 A4 PDF"""
-    cell_w_mm, cell_h_mm = 100.0, 40.0
+    cell_w_mm, cell_h_mm = 50.0, 30.0
     cols, rows_per_page = 2, 7
     cells_per_page = cols * rows_per_page
 
